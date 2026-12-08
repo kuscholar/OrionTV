@@ -339,7 +339,7 @@ EXPO_TV=1 NODE_ENV=production xcodebuild \
   -workspace "${PROJECT_DIR}/ios/OrionTV.xcworkspace" \
   -scheme "$SCHEME" \
   -configuration "$CONFIGURATION" \
-  -destination "id=${XCODE_DEVICE_ID}" \
+  -destination "generic/platform=tvOS" \
   -destination-timeout 60 \
   -derivedDataPath "$DERIVED_DATA" \
   -allowProvisioningUpdates \

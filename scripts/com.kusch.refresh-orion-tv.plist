@@ -15,11 +15,8 @@
 	<string>com.kusch.refresh-orion-tv</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/bin/open</string>
-		<string>-W</string>
-		<string>-g</string>
-		<string>-a</string>
-		<string>/Users/kuschqin/Applications/Orion TV Refresh.app</string>
+		<string>/bin/zsh</string>
+		<string>/Users/kuschqin/Library/OrionTV/source/OrionTV/scripts/run-orion-tv-refresh.sh</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

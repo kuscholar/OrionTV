@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
+import sys
 import unittest
 
 SCRIPT = Path(__file__).with_name('refresh-orion-tv.sh')
@@ -159,6 +160,7 @@ SIGNING_TEAM=fixture; ACTIVE_SIGNING_KEYCHAIN=/fixture; BUILD_LOG="$1"
             self.assertIn('-allowProvisioningUpdates', args)
             self.assertIn('CODE_SIGN_STYLE=Automatic', args)
             self.assertIn('-workspace', args)
+            self.assertIn('generic/platform=tvOS', args)
             self.assertNotIn('Unexpected GUI launch', result.stderr)
 
     def test_denied_build_storage_fails_explicitly_without_gui_fallback(self):
@@ -193,6 +195,26 @@ xcrun() { [[ "$mode" != sdk ]] || return 1; print -r -- "$sdk"; }
                     capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertNotIn('Unexpected installer invocation', result.stderr)
+
+    def test_launcher_propagates_failure_and_detects_same_day_skip(self):
+        wrapper = SCRIPT.with_name('run-orion-tv-refresh.sh').read_text()
+        code = wrapper.split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        for outcome in ['failed', 'succeeded', 'skip', 'missing']:
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / 'logs').mkdir()
+                stamp = now if outcome != 'skip' else now - datetime.timedelta(hours=1)
+                if outcome != 'missing':
+                    status = {'timestamp': stamp.isoformat(), 'result': 'failed' if outcome == 'failed' else 'succeeded',
+                              'phase': 'build', 'exitCode': 65 if outcome == 'failed' else 0}
+                    (root / 'logs/last-run.plist').write_bytes(plistlib.dumps(status))
+                    (root / 'logs/last-success.plist').write_bytes(plistlib.dumps(status))
+                    (root / 'last-success-date').write_text(datetime.date.today().isoformat())
+                result = subprocess.run([sys.executable, '-c', code, str(int(now.timestamp())), str(root)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, {'failed': 65, 'succeeded': 0, 'skip': 0, 'missing': 78}[outcome],
+                                 result.stderr)
 
     def test_schedule_forces_renewal_and_retries(self):
         agent = plistlib.loads(SCRIPT.with_name('com.kusch.refresh-orion-tv.plist').read_bytes())
