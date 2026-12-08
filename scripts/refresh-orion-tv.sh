@@ -145,8 +145,29 @@ trap 'exit 143' TERM
 # In zsh a function changes $0, and a function-local EXIT trap loses the exit
 # status. Parse only the remaining work into main before git pull updates it.
 main() {
-if ! xcodebuild -checkFirstLaunchStatus; then
-  failure_reason="Xcode requires first-launch components. Open Xcode and complete installation."
+check_xcode_prerequisites() {
+  if xcodebuild -checkFirstLaunchStatus; then
+    return 0
+  fi
+  # Updates can leave this aggregate check pending even though the tvOS SDK
+  # builds correctly. Never run -runFirstLaunch in a background retry: it may
+  # block indefinitely on administrator consent or accept a new license.
+  if ! xcodebuild -license check; then
+    failure_reason="Xcode's current license needs confirmation in Xcode. No license was accepted automatically."
+    return 1
+  fi
+  local sdk_path
+  sdk_path="$(xcrun --sdk appletvos --show-sdk-path)" || {
+    failure_reason="The selected Xcode has no usable tvOS SDK. Complete Xcode component installation with macOS administrator authorization."
+    return 1
+  }
+  if [[ ! -d "$sdk_path" ]]; then
+    failure_reason="The selected tvOS SDK directory does not exist: ${sdk_path}"
+    return 1
+  fi
+  echo "[$(timestamp)] Xcode first-launch tasks pending; license and tvOS SDK verified. Trying the actual build without opening any installer."
+}
+if ! check_xcode_prerequisites; then
   exit 1
 fi
 

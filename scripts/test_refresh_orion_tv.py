@@ -172,6 +172,28 @@ trap 'code=$?; print -r -- "$failure_reason"; exit "$code"' EXIT
         self.assertEqual(result.returncode, 78)
         self.assertIn('macOS denied the background task access', result.stdout)
 
+    def test_xcode_update_does_not_block_usable_sdk_or_accept_new_license(self):
+        start = SOURCE.index('check_xcode_prerequisites() {')
+        end = SOURCE.index('\nif ! check_xcode_prerequisites;', start)
+        function = SOURCE[start:end]
+        for mode, expected in [('ready', 0), ('pending', 0), ('license', 1), ('sdk', 1)]:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                code = r'''mode="$1"; sdk="$2"; failure_reason=""
+timestamp() { print test; }
+xcodebuild() {
+  case "$1" in
+    -checkFirstLaunchStatus) [[ "$mode" == ready ]] ;;
+    -license) [[ "$mode" != license ]] ;;
+    *) print -u2 'Unexpected installer invocation'; return 99 ;;
+  esac
+}
+xcrun() { [[ "$mode" != sdk ]] || return 1; print -r -- "$sdk"; }
+''' + function + '\ncheck_xcode_prerequisites\n'
+                result = subprocess.run(['/bin/zsh', '-c', code, 'test', mode, temp],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn('Unexpected installer invocation', result.stderr)
+
     def test_schedule_forces_renewal_and_retries(self):
         agent = plistlib.loads(SCRIPT.with_name('com.kusch.refresh-orion-tv.plist').read_bytes())
         self.assertEqual(agent['StartCalendarInterval'], [{'Hour':h,'Minute':30} for h in (10,14,18)])
