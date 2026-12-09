@@ -18,6 +18,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
     currentEpisodeIndex,
     episodes,
     status,
+    isLoading,
     isSeeking,
     seekPosition,
     progressPosition,
@@ -41,7 +42,7 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
   } = usePlayerStore();
 
   const timeline = useRef<View>(null);
-  const paused = !!status?.isLoaded && !status.isPlaying && !status.shouldPlay;
+  const paused = !isLoading && !!status?.isLoaded && !status.isPlaying && !status.shouldPlay;
   const modalVisible = showEpisodeModal || showSourceModal || showSpeedModal;
   useEffect(() => {
     if (paused && !modalVisible) timeline.current?.requestTVFocus();

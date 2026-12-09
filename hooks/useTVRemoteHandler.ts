@@ -10,8 +10,8 @@ const isPaused = (status: ReturnType<typeof usePlayerStore.getState>["status"]) 
   !!status?.isLoaded && !status.isPlaying && !status.shouldPlay;
 
 export const useTVRemoteHandler = (enabled = true) => {
-  const { showControls, status, showEpisodeModal, showSourceModal, showSpeedModal } = usePlayerStore();
-  const paused = isPaused(status);
+  const { showControls, status, isLoading, showEpisodeModal, showSourceModal, showSpeedModal } = usePlayerStore();
+  const paused = !isLoading && isPaused(status);
   const modalVisible = showEpisodeModal || showSourceModal || showSpeedModal;
   const active = useRef(false);
   const controlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -69,7 +69,7 @@ export const useTVRemoteHandler = (enabled = true) => {
     if (!enabled || !active.current) return;
     const state = usePlayerStore.getState();
     if (state.showEpisodeModal || state.showSourceModal || state.showSpeedModal) return;
-    const pausedNow = isPaused(state.status);
+    const pausedNow = !state.isLoading && isPaused(state.status);
 
     if (event.eventType === "pan") {
       if (!appleTV || !pausedNow || state.scrubCommitting || !state.status?.isLoaded ||

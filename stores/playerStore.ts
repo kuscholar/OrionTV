@@ -335,7 +335,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   previewScrub: (positionMillis) => {
     const { status, scrubCommitting } = get();
     if (!status?.isLoaded || status.isPlaying || status.shouldPlay || !status.durationMillis ||
-        scrubCommitting || !Number.isFinite(positionMillis)) return;
+        scrubCommitting || get().isLoading || !Number.isFinite(positionMillis)) return;
     set({ scrubPositionMillis: Math.max(0, Math.min(positionMillis, status.durationMillis)), showControls: true });
   },
 

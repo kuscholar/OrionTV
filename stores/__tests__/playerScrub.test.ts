@@ -9,7 +9,7 @@ const setStatusAsync=jest.fn(),save=jest.fn();
 beforeEach(()=>{
  jest.clearAllMocks();usePlayerStore.getState().reset();
  usePlayerStore.setState({videoRef:{current:{setStatusAsync} as any},status:paused as any,
- currentEpisodeIndex:3,progressPosition:.2,_savePlayRecord:save});
+ currentEpisodeIndex:3,isLoading:false,progressPosition:.2,_savePlayRecord:save});
  setStatusAsync.mockResolvedValue({...paused,positionMillis:300000,isPlaying:true,shouldPlay:true});
 });
 test('preview clamps the timeline without changing playback or triggering network seeks',()=>{
@@ -40,7 +40,9 @@ test('an old pending jump cannot overwrite a changed episode',async()=>{
  usePlayerStore.getState().reset();usePlayerStore.setState({currentEpisodeIndex:4});finish({...paused,isPlaying:true,positionMillis:300000});await pending;
  expect(usePlayerStore.getState()).toMatchObject({currentEpisodeIndex:4,status:null,scrubPositionMillis:null});expect(save).not.toHaveBeenCalled();
 });
-test('buffering and playing do not accept paused scrubbing',()=>{
+test('buffering and loading another source do not accept paused scrubbing',()=>{
  usePlayerStore.setState({status:{...paused,shouldPlay:true} as any});usePlayerStore.getState().previewScrub(300000);
+ expect(usePlayerStore.getState().scrubPositionMillis).toBeNull();
+ usePlayerStore.setState({status:paused as any,isLoading:true});usePlayerStore.getState().previewScrub(300000);
  expect(usePlayerStore.getState().scrubPositionMillis).toBeNull();
 });
