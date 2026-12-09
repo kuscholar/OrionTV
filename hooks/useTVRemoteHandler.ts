@@ -1,137 +1,151 @@
 import { useEffect, useRef, useCallback } from "react";
-import { useTVEventHandler, HWEvent } from "react-native";
+import { Dimensions, Platform, TVEventControl, useTVEventHandler, HWEvent } from "react-native";
+import { useFocusEffect } from "expo-router";
 import usePlayerStore from "@/stores/playerStore";
 
-const SEEK_STEP = 20 * 1000; // 快进/快退的时间步长（毫秒）
-
-// 定时器延迟时间（毫秒）
+const SEEK_STEP = 20_000;
+const SCRUB_STEP = 10_000;
 const CONTROLS_TIMEOUT = 5000;
+const isPaused = (status: ReturnType<typeof usePlayerStore.getState>["status"]) =>
+  !!status?.isLoaded && !status.isPlaying && !status.shouldPlay;
 
-/**
- * 管理播放器控件的显示/隐藏、遥控器事件和自动隐藏定时器。
- * @returns onScreenPress - 一个函数，用于处理屏幕点击事件，以显示控件并重置定时器。
- */
-export const useTVRemoteHandler = () => {
-  const { showControls, setShowControls, showEpisodeModal, showSourceModal, showSpeedModal, togglePlayPause, seek } = usePlayerStore();
+export const useTVRemoteHandler = (enabled = true) => {
+  const { showControls, status, showEpisodeModal, showSourceModal, showSpeedModal } = usePlayerStore();
+  const paused = isPaused(status);
+  const modalVisible = showEpisodeModal || showSourceModal || showSpeedModal;
+  const active = useRef(false);
+  const controlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fastForwardInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const gesture = useRef<{ x: number; y: number; position: number; horizontal: boolean } | null>(null);
+  const appleTV = Platform.isTV && Platform.OS === "ios";
 
-  const controlsTimer = useRef<NodeJS.Timeout | null>(null);
-  const fastForwardIntervalRef = useRef<NodeJS.Timeout | null>(null);
-
-  // 重置或启动隐藏控件的定时器
-  const resetTimer = useCallback(() => {
-    // 清除之前的定时器
-    if (controlsTimer.current) {
-      clearTimeout(controlsTimer.current);
-    }
-    // 设置新的定时器
-    controlsTimer.current = setTimeout(() => {
-      setShowControls(false);
-    }, CONTROLS_TIMEOUT);
-  }, [setShowControls]);
-
-  // 当控件显示时，启动定时器
-  useEffect(() => {
-    if (showControls && !showEpisodeModal && !showSourceModal && !showSpeedModal) {
-      resetTimer();
-    } else {
-      // 如果控件被隐藏，清除定时器
-      if (controlsTimer.current) {
-        clearTimeout(controlsTimer.current);
-      }
-    }
-
-    // 组件卸载时清除定时器
-    return () => {
-      if (controlsTimer.current) {
-        clearTimeout(controlsTimer.current);
-      }
-    };
-  }, [showControls, showEpisodeModal, showSourceModal, showSpeedModal, resetTimer]);
-
-  // 组件卸载时清除快进定时器
-  useEffect(() => {
-    return () => {
-      if (fastForwardIntervalRef.current) {
-        clearInterval(fastForwardIntervalRef.current);
-      }
-    };
+  const clearTimers = useCallback(() => {
+    if (controlsTimer.current) clearTimeout(controlsTimer.current);
+    if (fastForwardInterval.current) clearInterval(fastForwardInterval.current);
+    controlsTimer.current = null;
+    fastForwardInterval.current = null;
   }, []);
 
-  // 处理遥控器事件
-  const handleTVEvent = useCallback(
-    (event: HWEvent) => {
-      if (showEpisodeModal || showSourceModal || showSpeedModal) {
-        return;
+  const resetTimer = useCallback(() => {
+    if (controlsTimer.current) clearTimeout(controlsTimer.current);
+    controlsTimer.current = null;
+    const state = usePlayerStore.getState();
+    if (!active.current || isPaused(state.status) || state.scrubPositionMillis !== null ||
+        state.showEpisodeModal || state.showSourceModal || state.showSpeedModal) return;
+    controlsTimer.current = setTimeout(() => {
+      const latest = usePlayerStore.getState();
+      if (active.current && !isPaused(latest.status) && latest.scrubPositionMillis === null &&
+          !latest.showEpisodeModal && !latest.showSourceModal && !latest.showSpeedModal) {
+        latest.setShowControls(false);
       }
+    }, CONTROLS_TIMEOUT);
+  }, []);
 
-      if (event.eventType === "longRight" || event.eventType === "longLeft") {
-        if (event.eventKeyAction === 1) {
-          if (fastForwardIntervalRef.current) {
-            clearInterval(fastForwardIntervalRef.current);
-            fastForwardIntervalRef.current = null;
-          }
-        }
-      }
-
-      resetTimer();
-
-      if (event.eventType === "playPause") {
-        if (event.eventKeyAction !== 0) togglePlayPause();
-        return;
-      }
-
-      if (showControls) {
-        // 如果控制条已显示，则不处理后台的快进/快退等操作
-        // 避免与控制条上的按钮焦点冲突
-        return;
-      }
-
-      switch (event.eventType) {
-        case "select":
-          setShowControls(true);
-          break;
-        case "left":
-          seek(-SEEK_STEP); // 快退15秒
-          break;
-        case "longLeft":
-          if (!fastForwardIntervalRef.current && event.eventKeyAction === 0) {
-            fastForwardIntervalRef.current = setInterval(() => {
-              seek(-SEEK_STEP); 
-            }, 200);
-          }
-          break;
-        case "right":
-          seek(SEEK_STEP);
-          break;
-        case "longRight":
-          // 长按开始: 启动连续快进
-          if (!fastForwardIntervalRef.current && event.eventKeyAction === 0) {
-            fastForwardIntervalRef.current = setInterval(() => {
-              seek(SEEK_STEP); 
-            }, 200);
-          }
-          break;
-        case "down":
-          setShowControls(true);
-          break;
-      }
-    },
-    [showControls, showEpisodeModal, showSourceModal, showSpeedModal, setShowControls, resetTimer, togglePlayPause, seek]
-  );
-
-  useTVEventHandler(handleTVEvent);
-
-  // 处理屏幕点击事件
-  const onScreenPress = () => {
-    // 切换控件的显示状态
-    const newShowControls = !showControls;
-    setShowControls(newShowControls);
-
-    // 如果控件变为显示状态，则重置定时器
-    if (newShowControls) {
-      resetTimer();
+  // Only the focused player screen can own this global native recognizer.
+  useFocusEffect(useCallback(() => {
+    active.current = enabled;
+    if (enabled && paused && !modalVisible) {
+      usePlayerStore.getState().setShowControls(true);
+      if (appleTV) TVEventControl.enableTVPanGesture();
     }
-  };
+    return () => {
+      active.current = false;
+      if (appleTV) TVEventControl.disableTVPanGesture();
+      gesture.current = null;
+      clearTimers();
+      usePlayerStore.getState().cancelScrub();
+      usePlayerStore.getState().setTimelineFocused(false);
+    };
+  }, [enabled, paused, modalVisible, appleTV, clearTimers]));
 
+  useEffect(() => {
+    resetTimer();
+    return () => {
+      if (controlsTimer.current) clearTimeout(controlsTimer.current);
+    };
+  }, [showControls, paused, modalVisible, resetTimer]);
+
+  useTVEventHandler(useCallback((event: HWEvent) => {
+    if (!enabled || !active.current) return;
+    const state = usePlayerStore.getState();
+    if (state.showEpisodeModal || state.showSourceModal || state.showSpeedModal) return;
+    const pausedNow = isPaused(state.status);
+
+    if (event.eventType === "pan") {
+      if (!appleTV || !pausedNow || state.scrubCommitting || !state.status?.isLoaded ||
+          !state.status.durationMillis || !event.body) return;
+      const body = event.body;
+      const phase = String(body.state);
+      if (phase === "Began") {
+        gesture.current = { x: body.x, y: body.y,
+          position: state.scrubPositionMillis ?? state.status.positionMillis, horizontal: false };
+        return;
+      }
+      if (phase === "Cancelled" || phase === "Failed") {
+        gesture.current = null;
+        state.cancelScrub();
+        return;
+      }
+      const origin = gesture.current;
+      if (!origin) return;
+      const dx = body.x - origin.x, dy = body.y - origin.y;
+      // Ignore taps and vertical navigation. Native translation is cumulative
+      // within a gesture; using its origin avoids adding the same delta twice.
+      if (Math.abs(dx) >= 8 && Math.abs(dx) > Math.abs(dy) * 1.2) origin.horizontal = true;
+      if (origin.horizontal) {
+        state.previewScrub(origin.position + dx / Math.max(1, Dimensions.get("window").width) * state.status.durationMillis);
+      }
+      if (phase === "Ended") gesture.current = null;
+      return;
+    }
+
+    // PlayScreen's BackHandler owns Menu, so one press cancels preview
+    // without a second listener also hiding controls or leaving the player.
+    if (event.eventType === "menu") return;
+    if ((event.eventType === "longLeft" || event.eventType === "longRight") && event.eventKeyAction === 1) {
+      if (fastForwardInterval.current) clearInterval(fastForwardInterval.current);
+      fastForwardInterval.current = null;
+      return;
+    }
+    resetTimer();
+    if (event.eventType === "playPause") {
+      if (event.eventKeyAction !== 0) state.togglePlayPause();
+      return;
+    }
+    // Timeline precision keys stay separate from navigation among the buttons.
+    if (pausedNow && state.timelineFocused && (event.eventType === "left" || event.eventType === "right")) {
+      if (event.eventKeyAction !== 0 && state.status?.isLoaded) {
+        state.previewScrub((state.scrubPositionMillis ?? state.status.positionMillis) +
+          (event.eventType === "right" ? SCRUB_STEP : -SCRUB_STEP));
+      }
+      return;
+    }
+    // The focused Pressable handles confirmation exactly once (including seek).
+    if (state.showControls) return;
+    switch (event.eventType) {
+      case "select":
+      case "down":
+        state.setShowControls(true);
+        break;
+      case "left":
+      case "right":
+        if (event.eventKeyAction !== 0) state.seek(event.eventType === "right" ? SEEK_STEP : -SEEK_STEP);
+        break;
+      case "longLeft":
+      case "longRight":
+        if (!fastForwardInterval.current && event.eventKeyAction === 0) {
+          fastForwardInterval.current = setInterval(() => {
+            if (active.current) usePlayerStore.getState().seek(event.eventType === "longRight" ? SEEK_STEP : -SEEK_STEP);
+          }, 200);
+        }
+        break;
+    }
+  }, [enabled, appleTV, resetTimer]));
+
+  const onScreenPress = () => {
+    const state = usePlayerStore.getState();
+    state.setShowControls(!state.showControls);
+    resetTimer();
+  };
   return { onScreenPress };
 };

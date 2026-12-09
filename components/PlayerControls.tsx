@@ -1,5 +1,5 @@
-import React from "react";
-import { View, Text, StyleSheet } from "react-native";
+import React, { useRef, useEffect } from "react";
+import { View, Text, StyleSheet, Pressable, TVFocusGuideView } from "react-native";
 import { Pause, Play, SkipForward, List, Tv, ArrowDownToDot, ArrowUpFromDot, Gauge, RotateCcw } from "lucide-react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { MediaButton } from "@/components/MediaButton";
@@ -21,6 +21,12 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
     isSeeking,
     seekPosition,
     progressPosition,
+    scrubPositionMillis,
+    scrubCommitting,
+    setTimelineFocused,
+    showEpisodeModal,
+    showSourceModal,
+    showSpeedModal,
     playbackRate,
     togglePlayPause,
     restartPlayback,
@@ -33,6 +39,17 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
     introEndTime,
     outroStartTime,
   } = usePlayerStore();
+
+  const timeline = useRef<View>(null);
+  const paused = !!status?.isLoaded && !status.isPlaying && !status.shouldPlay;
+  const modalVisible = showEpisodeModal || showSourceModal || showSpeedModal;
+  useEffect(() => {
+    if (paused && !modalVisible) timeline.current?.requestTVFocus();
+  }, [paused, scrubPositionMillis !== null, modalVisible]);
+  const duration = status?.isLoaded ? status.durationMillis || 0 : 0;
+  const position = scrubPositionMillis ?? (status?.isLoaded ? status.positionMillis : 0);
+  const progress = scrubPositionMillis !== null && duration ? scrubPositionMillis / duration :
+    isSeeking ? seekPosition : progressPosition;
 
   const { detail } = useDetailStore();
   const resources = useSources();
@@ -68,31 +85,38 @@ export const PlayerControls: React.FC<PlayerControlsProps> = ({ showControls, se
       </View>
 
       <View style={styles.bottomControlsContainer}>
-        <View style={styles.progressBarContainer}>
-          <View style={styles.progressBarBackground} />
-          <View
-            style={[
-              styles.progressBarFilled,
-              {
-                width: `${(isSeeking ? seekPosition : progressPosition) * 100}%`,
-              },
-            ]}
-          />
-
-        </View>
-
-        <ThemedText style={{ color: "white", marginTop: 5 }}>
-          {status?.isLoaded
-            ? `${formatTime(status.positionMillis)} / ${formatTime(status.durationMillis || 0)}`
-            : "00:00 / 00:00"}
+        <TVFocusGuideView trapFocusLeft={paused} trapFocusRight={paused} style={{width: '100%'}}>
+          <Pressable
+            ref={timeline}
+            focusable={paused}
+            accessibilityRole="button"
+            accessibilityLabel="播放进度，左右滑动定位，按确认继续播放"
+            onFocus={() => setTimelineFocused(true)}
+            onBlur={() => setTimelineFocused(false)}
+            onPress={togglePlayPause}
+            style={({focused}: any) => [styles.timeline, focused && styles.timelineFocus]}
+          >
+            <View style={styles.progressBarContainer}>
+              <View style={styles.progressBarBackground} />
+              <View style={[styles.progressBarFilled, {width: `${Math.max(0, Math.min(1, progress)) * 100}%`,
+                backgroundColor: scrubPositionMillis !== null ? '#ff934f' : '#fff'}]} />
+              {paused && <View style={[styles.playhead, {left: `${Math.max(0, Math.min(1, progress)) * 100}%`}]} />}
+            </View>
+          </Pressable>
+        </TVFocusGuideView>
+        <ThemedText style={{ color: scrubPositionMillis !== null ? '#ff934f' : 'white', marginTop: 5 }}>
+          {`${formatTime(position)} / ${formatTime(duration)}`}
         </ThemedText>
+        {paused && <Text style={styles.scrubHint}>
+          {scrubCommitting ? '正在跳转…' : '左右滑动触控板定位 · 按确认或播放键继续 · 返回取消'}
+        </Text>}
 
         <View style={styles.bottomControls}>
           <MediaButton onPress={setIntroEndTime} timeLabel={introEndTime ? formatTime(introEndTime) : undefined}>
             <ArrowDownToDot color="white" size={24} />
           </MediaButton>
 
-          <MediaButton accessibilityLabel="播放或暂停" onPress={togglePlayPause} hasTVPreferredFocus={showControls}>
+          <MediaButton accessibilityLabel="播放或暂停" onPress={togglePlayPause} hasTVPreferredFocus={showControls && !paused && !modalVisible}>
             {status?.isLoaded && status.isPlaying ? (
               <Pause color="white" size={24} />
             ) : (
@@ -162,6 +186,10 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     marginTop: 15,
   },
+  timeline: { width: '100%', paddingHorizontal: 12, paddingVertical: 16, borderRadius: 8 },
+  timelineFocus: { backgroundColor: 'rgba(255,255,255,0.12)' },
+  playhead: { position: 'absolute', width: 18, height: 18, borderRadius: 9, marginLeft: -9, top: -5, backgroundColor: '#ff934f' },
+  scrubHint: { color: '#ddd', fontSize: 16, marginTop: 8 },
   progressBarContainer: {
     width: "100%",
     height: 8,

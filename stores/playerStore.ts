@@ -26,6 +26,14 @@ interface PlayerState {
   showNextEpisodeOverlay: boolean;
   isSeeking: boolean;
   seekPosition: number;
+  scrubPositionMillis: number | null;
+  scrubCommitting: boolean;
+  timelineFocused: boolean;
+  _scrubGeneration: number;
+  previewScrub: (positionMillis: number) => void;
+  commitScrub: () => Promise<void>;
+  cancelScrub: () => void;
+  setTimelineFocused: (focused: boolean) => void;
   progressPosition: number;
   initialPosition: number;
   playbackRate: number;
@@ -74,6 +82,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   showNextEpisodeOverlay: false,
   isSeeking: false,
   seekPosition: 0,
+  scrubPositionMillis: null,
+  scrubCommitting: false,
+  timelineFocused: false,
+  _scrubGeneration: 0,
   progressPosition: 0,
   initialPosition: 0,
   playbackRate: 1.0,
@@ -85,6 +97,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   setVideoRef: (ref) => set({ videoRef: ref }),
 
   loadVideo: async ({ source, id, episodeIndex, position, title }) => {
+    get().cancelScrub();
     const perfStart = performance.now();
     logger.info(`[PERF] PlayerStore.loadVideo START - source: ${source}, id: ${id}, title: ${title}`);
     
@@ -241,6 +254,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   playEpisode: async (index) => {
     const { episodes, videoRef } = get();
     if (index >= 0 && index < episodes.length) {
+      get().cancelScrub();
       set({
         currentEpisodeIndex: index,
         showNextEpisodeOverlay: false,
@@ -260,6 +274,7 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   restartPlayback: async () => {
     const { videoRef, status, _seekTimeout, currentEpisodeIndex } = get();
     if (!status?.isLoaded || !videoRef?.current) return;
+    get().cancelScrub();
     try {
       const restarted = await videoRef.current.replayAsync({ positionMillis: 0, shouldPlay: true });
       if (get().videoRef !== videoRef || get().currentEpisodeIndex !== currentEpisodeIndex) return;
@@ -274,6 +289,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   togglePlayPause: async () => {
+    if (get().scrubPositionMillis !== null) {
+      await get().commitScrub();
+      return;
+    }
     const { status, videoRef } = get();
     if (status?.isLoaded) {
       try {
@@ -311,6 +330,44 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
     }
     const timeoutId = setTimeout(() => set({ isSeeking: false }), 1000);
     set({ _seekTimeout: timeoutId });
+  },
+
+  previewScrub: (positionMillis) => {
+    const { status, scrubCommitting } = get();
+    if (!status?.isLoaded || status.isPlaying || status.shouldPlay || !status.durationMillis ||
+        scrubCommitting || !Number.isFinite(positionMillis)) return;
+    set({ scrubPositionMillis: Math.max(0, Math.min(positionMillis, status.durationMillis)), showControls: true });
+  },
+
+  cancelScrub: () => set((state) => ({
+    scrubPositionMillis: null, scrubCommitting: false,
+    _scrubGeneration: state._scrubGeneration + 1,
+  })),
+  setTimelineFocused: (timelineFocused) => set({ timelineFocused }),
+
+  commitScrub: async () => {
+    const { status, videoRef, scrubPositionMillis, scrubCommitting, currentEpisodeIndex, _scrubGeneration } = get();
+    if (scrubPositionMillis === null || scrubCommitting || !status?.isLoaded || !videoRef?.current) return;
+    const player = videoRef.current;
+    const isCurrent = () => get()._scrubGeneration === _scrubGeneration &&
+      get().currentEpisodeIndex === currentEpisodeIndex && get().videoRef?.current === player;
+    set({ scrubCommitting: true });
+    try {
+      // Preview changes do not touch the network. Submit one atomic seek/play
+      // only after confirmation, including repeated taps while buffering.
+      const result = await player.setStatusAsync({ positionMillis: scrubPositionMillis, shouldPlay: true });
+      if (!isCurrent()) return;
+      if (!result.isLoaded) throw new Error('Player unloaded during seek');
+      set({ status: result, scrubPositionMillis: null, scrubCommitting: false,
+        progressPosition: result.durationMillis ? result.positionMillis / result.durationMillis : 0,
+        isSeeking: false, showControls: false });
+      get()._savePlayRecord({ play_time: Math.floor(result.positionMillis / 1000) }, { immediate: true });
+    } catch (error) {
+      if (!isCurrent()) return;
+      set({ scrubCommitting: false });
+      logger.debug('Failed to confirm scrub:', error);
+      Toast.show({ type: 'error', text1: '跳转失败，请重试' });
+    }
   },
 
   setIntroEndTime: () => {
@@ -409,6 +466,11 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
 
+    // Paused preview must not trigger outro skipping or episode advancement.
+    if (get().scrubPositionMillis !== null) {
+      set({ status: newStatus });
+      return;
+    }
     const { currentEpisodeIndex, episodes, outroStartTime, playEpisode } = get();
     const detail = useDetailStore.getState().detail;
 
@@ -469,7 +531,10 @@ const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   reset: () => {
+    get().cancelScrub();
+    if (get()._seekTimeout) clearTimeout(get()._seekTimeout);
     set({
+      timelineFocused: false, isSeeking: false, seekPosition: 0, _seekTimeout: undefined,
       episodes: [],
       currentEpisodeIndex: 0,
       status: null,

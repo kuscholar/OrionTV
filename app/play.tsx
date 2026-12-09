@@ -126,7 +126,7 @@ export default function PlayScreen() {
   });
 
   // TV遥控器处理 - 总是调用hook，但根据设备类型决定是否使用结果
-  const tvRemoteHandler = useTVRemoteHandler();
+  const tvRemoteHandler = useTVRemoteHandler(deviceType === "tv");
 
   // 优化的动态样式 - 使用useMemo避免重复计算
   const dynamicStyles = useMemo(() => createResponsiveStyles(deviceType), [deviceType]);
@@ -177,6 +177,11 @@ export default function PlayScreen() {
 
   useEffect(() => {
     const backAction = () => {
+      const player = usePlayerStore.getState();
+      if (player.scrubPositionMillis !== null) {
+        player.cancelScrub();
+        return true;
+      }
       if (showControls) {
         setShowControls(false);
         return true;
